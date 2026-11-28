@@ -218,6 +218,12 @@ jobs:
             ~/Library/Caches/CocoaPods
           key: npm-pods-ios-${{ hashFiles('**/package-lock.json') }}
           restore-keys: npm-pods-ios-
+      - name: Unpack bundled Chekkd pilot app (encrypted in private/)
+        if: hashFiles('private/pilot-app.tgz.enc') != ''
+        env: { CHEKKD_PILOT_KEY: "${{ secrets.CHEKKD_PILOT_KEY }}" }
+        run: |
+          mkdir -p pilot
+          openssl enc -d -aes-256-cbc -pbkdf2 -in private/pilot-app.tgz.enc -pass env:CHEKKD_PILOT_KEY | tar xz -C pilot
       - name: Build Simulator .app (any framework, arm64, unsigned, log kept private)
         env:
           APP_DIR: ${{ inputs.source_repo != '' && format('src/{0}', inputs.app_dir) || inputs.app_dir }}
@@ -444,6 +450,16 @@ jobs:
             d com.apple.Preferences $k -bool YES; d com.apple.keyboard.preferences $k -bool YES
           done
           xcrun simctl shutdown "$UDID" && xcrun simctl boot "$UDID" && xcrun simctl bootstatus "$UDID" -b >/dev/null
+
+      - name: Start Chekkd synthetic fixture (fake backend on 127.0.0.1:56577)
+        if: inputs.app_id == 'com.chekkd.pilot.synthetic'
+        env: { CHEKKD_PILOT_KEY: "${{ secrets.CHEKKD_PILOT_KEY }}" }
+        run: |
+          mkdir -p "$RUNNER_TEMP/fixture"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in private/fixture.mjs.enc -out "$RUNNER_TEMP/fixture/fixture.mjs" -pass env:CHEKKD_PILOT_KEY
+          (cd "$RUNNER_TEMP/fixture" && nohup node fixture.mjs > fixture.log 2>&1 &)
+          for i in $(seq 1 30); do curl -sf --noproxy '*' http://127.0.0.1:56577/_fixture/health && break; sleep 1; done
+          curl -sf --noproxy '*' http://127.0.0.1:56577/_fixture/health
 
       - name: Bug report to reproduce
         if: inputs.bug_report != ''
